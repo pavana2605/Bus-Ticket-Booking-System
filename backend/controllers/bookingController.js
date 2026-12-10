@@ -1,28 +1,6 @@
 const crypto = require('crypto');
 const { pool } = require('../config/db');
-
-const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
-
-// Helper: validates YYYY-MM-DD format and ensures the calendar date actually exists
-function isValidDateString(dateStr) {
-  if (typeof dateStr !== 'string' || !DATE_REGEX.test(dateStr)) return false;
-  const [year, month, day] = dateStr.split('-').map(Number);
-  const dateObj = new Date(Date.UTC(year, month - 1, day));
-  return (
-    dateObj.getUTCFullYear() === year &&
-    dateObj.getUTCMonth() === month - 1 &&
-    dateObj.getUTCDate() === day
-  );
-}
-
-// Helper: returns today's local date as YYYY-MM-DD
-function getTodayDateString() {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
+const { getTodayDateString, isValidDateString } = require('../utils/date');
 
 // Helper: generates a readable unique booking reference (e.g., BUS-20261220-A3F91C)
 function generateBookingReference(travelDate) {
@@ -34,23 +12,11 @@ function generateBookingReference(travelDate) {
 // POST /api/bookings
 // Creates a booking and reserves seats atomically inside a MySQL transaction
 async function createBooking(req, res, next) {
-  const {
-    passenger_id,
-    bus_id,
-    schedule_id = null,
-    travel_date,
-    seat_numbers,
-    fare_per_seat,
-  } = req.body;
+  const { passenger_id, schedule_id, seat_numbers } = req.body;
 
   // 1. Validate request payload before opening a database transaction
   const parsedPassengerId = Number(passenger_id);
-  const parsedBusId = Number(bus_id);
-  const parsedScheduleId =
-    schedule_id !== null && schedule_id !== undefined && schedule_id !== ''
-      ? Number(schedule_id)
-      : null;
-  const parsedFarePerSeat = Number(fare_per_seat);
+  const parsedScheduleId = Number(schedule_id);
 
   if (!Number.isInteger(parsedPassengerId) || parsedPassengerId <= 0) {
     return res.status(400).json({
@@ -59,41 +25,17 @@ async function createBooking(req, res, next) {
     });
   }
 
-  if (!Number.isInteger(parsedBusId) || parsedBusId <= 0) {
+  if (!Number.isInteger(parsedScheduleId) || parsedScheduleId <= 0) {
     return res.status(400).json({
       success: false,
-      message: 'A valid positive bus_id is required.',
-    });
-  }
-
-  if (
-    parsedScheduleId !== null &&
-    (!Number.isInteger(parsedScheduleId) || parsedScheduleId <= 0)
-  ) {
-    return res.status(400).json({
-      success: false,
-      message: 'schedule_id must be a positive integer when provided.',
-    });
-  }
-
-  if (!isValidDateString(travel_date)) {
-    return res.status(400).json({
-      success: false,
-      message: 'travel_date must be a valid date in YYYY-MM-DD format.',
-    });
-  }
-
-  if (travel_date < getTodayDateString()) {
-    return res.status(400).json({
-      success: false,
-      message: 'travel_date cannot be in the past.',
+      message: 'A valid positive schedule_id is required.',
     });
   }
 
   if (!Array.isArray(seat_numbers) || seat_numbers.length === 0) {
     return res.status(400).json({
       success: false,
-      message: 'seat_numbers must be a non-empty array (e.g., ["A1", "A2"]).',
+      message: 'seat_numbers must be a non-empty array (e.g., ["S1", "S2"]).',
     });
   }
 
@@ -124,15 +66,7 @@ async function createBooking(req, res, next) {
     });
   }
 
-  if (!Number.isFinite(parsedFarePerSeat) || parsedFarePerSeat <= 0) {
-    return res.status(400).json({
-      success: false,
-      message: 'fare_per_seat must be a positive number.',
-    });
-  }
-
   const totalSeats = uniqueSeats.length;
-  const totalFare = Number((parsedFarePerSeat * totalSeats).toFixed(2));
 
   // 2. Acquire a dedicated connection for the transaction
   const connection = await pool.getConnection();
@@ -156,17 +90,62 @@ async function createBooking(req, res, next) {
       });
     }
 
-    // 4. Check & lock any already-booked seats for this bus + date
+    // Load the trip and authoritative fare from the database, not from the client.
+    const [schedules] = await connection.execute(
+      `SELECT s.schedule_id, s.bus_id, s.travel_date, s.fare, b.total_seats
+       FROM schedules s
+       INNER JOIN buses b ON b.bus_id = s.bus_id
+       WHERE s.schedule_id = ?
+       `,
+      [parsedScheduleId]
+    );
+
+    if (schedules.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({
+        success: false,
+        message: `Schedule with ID ${parsedScheduleId} does not exist.`,
+      });
+    }
+
+    const schedule = schedules[0];
+    if (
+      !isValidDateString(schedule.travel_date) ||
+      schedule.travel_date < getTodayDateString()
+    ) {
+      await connection.rollback();
+      return res.status(400).json({
+        success: false,
+        message: 'Bookings are only available for schedules that have not departed.',
+      });
+    }
+
+    const invalidSeats = uniqueSeats.filter((seat) => {
+      const match = /^S([1-9]\d*)$/.exec(seat);
+      return !match || Number(match[1]) > Number(schedule.total_seats);
+    });
+
+    if (invalidSeats.length > 0) {
+      await connection.rollback();
+      return res.status(400).json({
+        success: false,
+        message: `Invalid seat number(s) for this bus: ${invalidSeats.join(', ')}.`,
+      });
+    }
+
+    const parsedFarePerSeat = Number(schedule.fare);
+    const totalFare = Number((parsedFarePerSeat * totalSeats).toFixed(2));
+
+    // 4. Check & lock any already-booked seats for this schedule
     const placeholders = uniqueSeats.map(() => '?').join(', ');
     const [existingSeats] = await connection.execute(
       `SELECT seat_number
        FROM booked_seats
-       WHERE bus_id = ?
-         AND travel_date = ?
+       WHERE schedule_id = ?
          AND seat_status = 'BOOKED'
          AND seat_number IN (${placeholders})
        FOR UPDATE`,
-      [parsedBusId, travel_date, ...uniqueSeats]
+      [parsedScheduleId, ...uniqueSeats]
     );
 
     if (existingSeats.length > 0) {
@@ -180,7 +159,7 @@ async function createBooking(req, res, next) {
     }
 
     // 5. Insert main booking record
-    const bookingReference = generateBookingReference(travel_date);
+    const bookingReference = generateBookingReference(schedule.travel_date);
     const [bookingResult] = await connection.execute(
       `INSERT INTO bookings (
          booking_reference, passenger_id, bus_id, schedule_id,
@@ -190,9 +169,9 @@ async function createBooking(req, res, next) {
       [
         bookingReference,
         parsedPassengerId,
-        parsedBusId,
-        parsedScheduleId,
-        travel_date,
+        schedule.bus_id,
+        schedule.schedule_id,
+        schedule.travel_date,
         totalSeats,
         totalFare,
       ]
@@ -201,15 +180,21 @@ async function createBooking(req, res, next) {
     const bookingId = bookingResult.insertId;
 
     // 6. Insert each seat into booked_seats
-    // If two simultaneous requests reach here for the same seat, MySQL's
-    // uq_active_seat UNIQUE constraint rejects the second one with ER_DUP_ENTRY.
+    // The active-seat UNIQUE constraint rejects a concurrent duplicate.
     for (const seatNumber of uniqueSeats) {
       await connection.execute(
         `INSERT INTO booked_seats (
-           booking_id, bus_id, travel_date, seat_number, seat_fare, seat_status
+           booking_id, schedule_id, bus_id, travel_date, seat_number, seat_fare, seat_status
          )
-         VALUES (?, ?, ?, ?, ?, 'BOOKED')`,
-        [bookingId, parsedBusId, travel_date, seatNumber, parsedFarePerSeat]
+         VALUES (?, ?, ?, ?, ?, ?, 'BOOKED')`,
+        [
+          bookingId,
+          schedule.schedule_id,
+          schedule.bus_id,
+          schedule.travel_date,
+          seatNumber,
+          parsedFarePerSeat,
+        ]
       );
     }
 
@@ -223,9 +208,9 @@ async function createBooking(req, res, next) {
         booking_id: bookingId,
         booking_reference: bookingReference,
         booking_status: 'CONFIRMED',
-        bus_id: parsedBusId,
-        schedule_id: parsedScheduleId,
-        travel_date,
+        bus_id: schedule.bus_id,
+        schedule_id: schedule.schedule_id,
+        travel_date: schedule.travel_date,
         total_seats: totalSeats,
         fare_per_seat: parsedFarePerSeat,
         total_fare: totalFare,
@@ -238,10 +223,20 @@ async function createBooking(req, res, next) {
 
     // Catch simultaneous race-condition conflicts from MySQL UNIQUE constraint
     if (error.code === 'ER_DUP_ENTRY') {
+      const placeholders = uniqueSeats.map(() => '?').join(', ');
+      const [conflicts] = await connection.execute(
+        `SELECT seat_number
+         FROM booked_seats
+         WHERE schedule_id = ?
+           AND seat_status = 'BOOKED'
+           AND seat_number IN (${placeholders})`,
+        [parsedScheduleId, ...uniqueSeats]
+      );
       return res.status(409).json({
         success: false,
         message:
           'One or more selected seats were just booked by another passenger. Please choose different seats.',
+        conflicting_seats: conflicts.map((row) => row.seat_number),
       });
     }
 
@@ -251,43 +246,50 @@ async function createBooking(req, res, next) {
   }
 }
 
-// GET /api/bookings/booked-seats?bus_id=101&travel_date=2026-12-20
+// GET /api/bookings/booked-seats?schedule_id=5
 // Helper endpoint for teammates' Seat Selection UI to mark unavailable seats
 async function getBookedSeatsForTrip(req, res, next) {
   try {
-    const parsedBusId = Number(req.query.bus_id);
-    const { travel_date } = req.query;
+    const parsedScheduleId = Number(req.query.schedule_id);
 
-    if (!Number.isInteger(parsedBusId) || parsedBusId <= 0) {
+    if (!Number.isInteger(parsedScheduleId) || parsedScheduleId <= 0) {
       return res.status(400).json({
         success: false,
-        message: 'Query parameter bus_id must be a positive integer.',
+        message: 'Query parameter schedule_id must be a positive integer.',
       });
     }
 
-    if (!isValidDateString(travel_date)) {
-      return res.status(400).json({
+    const [schedules] = await pool.execute(
+      `SELECT schedule_id, bus_id, travel_date
+       FROM schedules
+       WHERE schedule_id = ?`,
+      [parsedScheduleId]
+    );
+
+    if (schedules.length === 0) {
+      return res.status(404).json({
         success: false,
-        message: 'Query parameter travel_date must be in YYYY-MM-DD format.',
+        message: `Schedule with ID ${parsedScheduleId} not found.`,
       });
     }
 
+    const schedule = schedules[0];
     const [rows] = await pool.execute(
       `SELECT seat_number
        FROM booked_seats
-       WHERE bus_id = ?
-         AND travel_date = ?
+       WHERE schedule_id = ?
          AND seat_status = 'BOOKED'
        ORDER BY seat_number ASC`,
-      [parsedBusId, travel_date]
+      [parsedScheduleId]
     );
 
     const bookedSeats = rows.map((row) => row.seat_number);
 
     return res.status(200).json({
       success: true,
-      bus_id: parsedBusId,
-      travel_date,
+      schedule_id: schedule.schedule_id,
+      bus_id: schedule.bus_id,
+      travel_date: schedule.travel_date,
       booked_count: bookedSeats.length,
       booked_seats: bookedSeats,
     });

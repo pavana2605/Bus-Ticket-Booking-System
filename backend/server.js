@@ -5,6 +5,7 @@ const { pool, testConnection } = require('./config/db');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
 const passengerRoutes = require('./routes/passengerRoutes');
 const bookingRoutes = require('./routes/bookingRoutes');
+const scheduleRoutes = require('./routes/scheduleRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -30,6 +31,7 @@ app.get('/api/health', async (req, res, next) => {
 
 // 3. Feature Routes
 app.use('/api/passengers', passengerRoutes);
+app.use('/api/schedules', scheduleRoutes);
 app.use('/api/bookings', bookingRoutes);
 
 // 4. Error Handling Middleware
