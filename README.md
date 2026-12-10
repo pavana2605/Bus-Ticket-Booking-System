@@ -20,4 +20,4 @@ An online bus ticket booking system that allows passengers to search bus schedul
 - Jeevith: Frontend Development
 - Gagan: Backend Development
 - Pavana: Database Development and Integration
-- Member 4: Testing and Documentation
+- Mohammed Bilal: Testing and Documentation
