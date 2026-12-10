@@ -1,24 +1,69 @@
-
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
+import { apiRequest } from "../lib/api";
 
 function Confirmation() {
   const location = useLocation();
   const navigate = useNavigate();
+  const bookingId = location.state?.bookingId ?? location.state?.booking_id;
+  const [booking, setBooking] = useState(null);
+  const [loading, setLoading] = useState(Boolean(bookingId));
+  const [error, setError] = useState("");
 
-  const booking = location.state;
+  useEffect(() => {
+    if (!bookingId) {
+      setLoading(false);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+
+    async function loadSavedBooking() {
+      try {
+        const response = await apiRequest(
+          `/bookings/${encodeURIComponent(bookingId)}`,
+          { signal: controller.signal }
+        );
+        if (response?.success !== true || !response.data?.booking_reference) {
+          throw new Error("The booking service did not return saved booking details.");
+        }
+        setBooking(response.data);
+      } catch (requestError) {
+        if (!controller.signal.aborted) setError(requestError.message);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+
+    loadSavedBooking();
+    return () => controller.abort();
+  }, [bookingId]);
+
   const passenger = booking?.passenger || {};
-  const selectedSeats = booking?.selectedSeats || [];
-  const bus = booking?.bus;
-  const bookingStatus = booking?.bookingStatus || booking?.booking_status;
+  const seats = booking?.seats || [];
+  const bookingStatus = booking?.booking_status;
+
+  if (loading) {
+    return (
+      <>
+        <Navbar />
+        <section className="confirmation-page">
+          <p role="status">Verifying your saved booking and loading ticket details...</p>
+        </section>
+      </>
+    );
+  }
 
   if (!booking) {
     return (
       <>
         <Navbar />
         <section className="confirmation-page">
-          <h1>Booking details are unavailable</h1>
-          <p>Open a ticket from My Bookings or start a new search.</p>
+          <h1>Ticket details are unavailable</h1>
+          <p role="alert" className="api-message error">
+            {error || "Open a saved ticket from My Bookings or start a new search."}
+          </p>
           <Link to="/my-bookings">My Bookings</Link>
         </section>
       </>
@@ -30,129 +75,107 @@ function Confirmation() {
       <Navbar />
 
       <section className="confirmation-page">
-
         <div className="success-message">
-          <div className="success-icon">✓</div>
-
+          <div className="success-icon">{bookingStatus === "CANCELLED" ? "!" : "✓"}</div>
           <h1>{bookingStatus === "CANCELLED" ? "Booking Cancelled" : "Booking Confirmed!"}</h1>
-
           <p>
             {bookingStatus === "CANCELLED"
-              ? "This ticket has been cancelled."
-              : "Your booking was confirmed by the booking service."}
+              ? "This booking and its seats are marked cancelled by the booking service."
+              : "Your booking and reserved seats were confirmed by the booking service."}
           </p>
         </div>
 
         <div className="ticket-card">
-
           <div className="ticket-header">
             <h2>🚌 BusGo</h2>
             <span>BUS TICKET</span>
           </div>
 
           <div className="ticket-id">
-            <p>Booking ID</p>
-            <h3>{booking.bookingReference || booking.bookingId}</h3>
+            <p>Booking Reference</p>
+            <h3>{booking.booking_reference}</h3>
           </div>
 
           <div className="ticket-route">
-            {(booking.from || booking.source) && (booking.to || booking.destination) ? (
-              <>
-                <div>
-                  <small>FROM</small>
-                  <h2>{booking.from || booking.source}</h2>
-                </div>
-                <span className="route-arrow">→</span>
-                <div>
-                  <small>TO</small>
-                  <h2>{booking.to || booking.destination}</h2>
-                </div>
-              </>
-            ) : (
-              <div>
-                <small>SCHEDULE</small>
-                <h2>#{booking.scheduleId || booking.schedule_id}</h2>
-              </div>
-            )}
+            <div>
+              <small>FROM</small>
+              <h2>{booking.source}</h2>
+            </div>
+            <span className="route-arrow">→</span>
+            <div>
+              <small>TO</small>
+              <h2>{booking.destination}</h2>
+            </div>
           </div>
 
           <hr />
 
           <div className="ticket-details">
-
             <div>
               <small>Passenger Name</small>
-              <strong>{passenger.name || passenger.full_name || "Not available"}</strong>
+              <strong>{passenger.full_name}</strong>
             </div>
-
+            <div>
+              <small>Email Address</small>
+              <strong>{passenger.email}</strong>
+            </div>
             <div>
               <small>Phone Number</small>
-              <strong>{passenger.phone || "Not available"}</strong>
+              <strong>{passenger.phone}</strong>
             </div>
-
             <div>
               <small>Bus Operator</small>
-              <strong>{bus?.name || booking.bus_name || `Bus ${booking.busId || booking.bus_id}`}</strong>
+              <strong>{booking.bus_name}</strong>
             </div>
-
             <div>
               <small>Bus Type</small>
-              <strong>{bus?.type || booking.bus_type || "Not available"}</strong>
+              <strong>{booking.bus_type}</strong>
             </div>
-
             <div>
               <small>Journey Date</small>
-              <strong>{booking.date || booking.travel_date || "Not available"}</strong>
+              <strong>{booking.travel_date}</strong>
             </div>
-
+            <div>
+              <small>Departure</small>
+              <strong>{booking.departure_time}</strong>
+            </div>
+            <div>
+              <small>Arrival</small>
+              <strong>{booking.arrival_time}</strong>
+            </div>
             <div>
               <small>Selected Seats</small>
-              <strong>
-                {selectedSeats.length
-                  ? selectedSeats.join(", ")
-                  : "Not available"}
-              </strong>
+              <strong>{seats.map((seat) => seat.seat_number).join(", ")}</strong>
             </div>
-
+            <div>
+              <small>Booking Status</small>
+              <strong>{bookingStatus}</strong>
+            </div>
             <div>
               <small>Payment</small>
-              <strong className="paid-status">
-                {booking.paymentStatus || "Not handled by this API"}
-              </strong>
+              <strong className="paid-status">Demo only — no payment was collected</strong>
             </div>
-
           </div>
 
           <div className="ticket-total">
             <span>Total Amount</span>
-            <h2>₹{booking.totalPrice ?? booking.total_fare}</h2>
+            <h2>₹{booking.total_fare}</h2>
           </div>
 
           <div className="ticket-footer">
             <p>Thank you for choosing BusGo!</p>
             <small>Have a safe and happy journey.</small>
           </div>
-
         </div>
 
         <div className="ticket-actions">
-
-          <button
-            className="download-ticket"
-            onClick={() => window.print()}
-          >
+          <button className="download-ticket" onClick={() => window.print()}>
             Print / Save Ticket
           </button>
-
-          <button
-            className="home-ticket"
-            onClick={() => navigate("/")}
-          >
+          <button className="home-ticket" onClick={() => navigate("/")}>
             Back to Home
           </button>
-
         </div>
-
       </section>
     </>
   );

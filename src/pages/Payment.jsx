@@ -1,12 +1,12 @@
-
+import { useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useState } from "react";
 import Navbar from "../components/Navbar";
 import { apiRequest } from "../lib/api";
 
 function Payment() {
   const location = useLocation();
   const navigate = useNavigate();
+  const submitLock = useRef(false);
 
   const {
     bus,
@@ -25,11 +25,15 @@ function Payment() {
   const [seatConflict, setSeatConflict] = useState(false);
 
   async function handlePayment() {
+    if (submitLock.current) return;
+    submitLock.current = true;
     setError("");
     setSeatConflict(false);
     setSubmitting(true);
 
     try {
+      // The booking API contract accepts only passenger, schedule and seat IDs.
+      // It verifies the schedule and calculates fare from MySQL in its transaction.
       const response = await apiRequest("/bookings", {
         method: "POST",
         body: {
@@ -38,30 +42,27 @@ function Payment() {
           seat_numbers: selectedSeats
         }
       });
-      const confirmedBooking = response.data;
+      const confirmedBooking = response?.data;
 
+      if (
+        response?.success !== true ||
+        !confirmedBooking?.booking_id ||
+        !confirmedBooking?.booking_reference ||
+        confirmedBooking?.booking_status !== "CONFIRMED"
+      ) {
+        throw new Error("The booking service did not confirm a saved booking. Please check your bookings before retrying.");
+      }
+
+      // Ticket content is loaded from GET /bookings/:bookingId on the next page,
+      // so it is only shown after the server confirms the committed booking.
       navigate("/confirmation", {
-        state: {
-          bookingId: confirmedBooking.booking_id,
-          bookingReference: confirmedBooking.booking_reference,
-          bookingStatus: confirmedBooking.booking_status,
-          scheduleId: confirmedBooking.schedule_id,
-          busId: confirmedBooking.bus_id,
-          bus,
-          selectedSeats: confirmedBooking.seats,
-          totalPrice: confirmedBooking.total_fare,
-          from,
-          to,
-          date: confirmedBooking.travel_date,
-          passenger,
-          method,
-          paymentStatus: "Demo only - no payment was collected"
-        }
+        state: { bookingId: confirmedBooking.booking_id }
       });
     } catch (requestError) {
       setError(requestError.message);
       setSeatConflict(requestError.status === 409);
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
     }
   }
@@ -84,23 +85,16 @@ function Payment() {
       <Navbar />
 
       <section className="payment-page">
-
         <h1>Complete Your Payment</h1>
         <p>This is a demo step; no real payment will be collected.</p>
 
         <div className="payment-card">
-
           <h2>Booking Summary</h2>
-
           <p>Bus: {bus.name}</p>
           <p>Route: {from} → {to}</p>
           <p>Journey Date: {date}</p>
           <p>Seats: {selectedSeats.join(", ")}</p>
-
-          <h2 className="payment-total">
-            Total Amount: ₹{totalPrice}
-          </h2>
-
+          <h2 className="payment-total">Total Amount: ₹{totalPrice}</h2>
           <h3>Select Demo Payment Method</h3>
 
           {error && <p className="api-message error" role="alert">{error}</p>}
@@ -146,14 +140,9 @@ function Payment() {
             Net Banking
           </label>
 
-          <button
-            className="pay-btn"
-            onClick={handlePayment}
-            disabled={submitting}
-          >
+          <button className="pay-btn" onClick={handlePayment} disabled={submitting}>
             {submitting ? "Confirming booking..." : `Confirm booking (demo) - ₹${totalPrice}`}
           </button>
-
         </div>
       </section>
     </>

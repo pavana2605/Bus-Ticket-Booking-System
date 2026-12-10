@@ -1,5 +1,4 @@
-
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { apiRequest } from "../lib/api";
@@ -7,6 +6,7 @@ import { apiRequest } from "../lib/api";
 function Passenger() {
   const location = useLocation();
   const navigate = useNavigate();
+  const submitLock = useRef(false);
 
   const {
     bus,
@@ -36,6 +36,8 @@ function Passenger() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitLock.current) return;
+    submitLock.current = true;
     setError("");
     setSubmitting(true);
 
@@ -57,6 +59,8 @@ function Passenger() {
       } catch (requestError) {
         if (requestError.status !== 409) throw requestError;
 
+        // The API returns the existing record for a duplicate email. Reuse its
+        // database ID so the booking remains linked to the saved passenger.
         passenger = requestError.payload?.existing_passenger;
         if (!passenger?.passenger_id) {
           const query = new URLSearchParams({ email: form.email });
@@ -65,11 +69,13 @@ function Passenger() {
         }
       }
 
-      const passengerId = Number(passenger.passenger_id);
+      const passengerId = Number(passenger?.passenger_id);
       if (!Number.isInteger(passengerId) || passengerId <= 0) {
         throw new Error("The API did not return a valid passenger ID.");
       }
 
+      // This ID is only used to retrieve booking history; passenger and booking
+      // records themselves are persisted by the backend in MySQL.
       window.localStorage.setItem("busgoPassengerId", String(passengerId));
       navigate("/payment", {
         state: {
@@ -81,7 +87,7 @@ function Passenger() {
           date,
           passenger: {
             name: passenger.full_name || form.name,
-            age: passenger.age || form.age,
+            age: passenger.age ?? form.age,
             gender: passenger.gender || form.gender,
             phone: passenger.phone || form.phone,
             email: passenger.email || form.email
@@ -92,6 +98,7 @@ function Passenger() {
     } catch (requestError) {
       setError(requestError.message);
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
     }
   };
@@ -114,16 +121,13 @@ function Passenger() {
       <Navbar />
 
       <section className="passenger-page">
-
         <h1>Passenger Details</h1>
         <p>Enter your details to continue booking.</p>
 
         <div className="passenger-card">
-
           <h2>Personal Information</h2>
 
           <form onSubmit={handleSubmit}>
-
             {error && <p className="api-message error" role="alert">{error}</p>}
 
             <label>Full Name</label>
@@ -192,11 +196,8 @@ function Passenger() {
             <button type="submit" disabled={submitting}>
               {submitting ? "Saving passenger..." : "Continue to Payment"}
             </button>
-
           </form>
-
         </div>
-
       </section>
     </>
   );
