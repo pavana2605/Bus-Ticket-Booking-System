@@ -13,11 +13,11 @@ An online bus ticket booking system that allows passengers to search bus schedul
 
 ## Technologies Used
 - Frontend: HTML, CSS, JavaScript
-- Backend: Node.js, Express
+- Backend: Node.js, Express.js
 - Database: MySQL
 
 ## Team Members
 - Jeevith: Frontend Development
 - Gagan: Backend Development
-- Pavana: Database and Integration
+- Pavana: Database Development and Integration
 - Member 4: Testing and Documentation
