@@ -1,42 +1,32 @@
-<<<<<<< HEAD
-# React + Vite
-
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
-
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
-=======
 # Bus Ticket Booking System
 
-## Project Description
-An online bus ticket booking system that allows passengers to search bus schedules, select seats, and book tickets online.
+React and Vite frontend for the BusGo ticket booking project.
 
-## Features
-- Search buses by source and destination
-- View bus schedules and timings
-- Select available seats
-- Enter passenger details
-- Book bus tickets
-- View booking confirmation
+## Run the frontend
 
-## Technologies Used
-- Frontend: HTML, CSS, JavaScript
-- Backend: Node.js, Express.js
-- Database: MySQL
+1. Install dependencies with `npm install`.
+2. Initialize MySQL using [backend/database.sql](./backend/database.sql), then
+   copy `backend/.env.example` to `backend/.env` and set your MySQL credentials.
+3. From `backend/`, run `npm install` and `npm run dev`.
+4. From the project root, run `npm run dev` to start the frontend.
+5. Optionally create `.env.local` with:
 
-## Team Members
-- Jeevith: Frontend Development
-- Gagan: Backend Development
-- Pavana: Database Development and Integration
-- Member 4: Testing and Documentation
->>>>>>> 3e7d4cbb72c6387d1c229b670337007bc71f154d
+   ```text
+   VITE_API_BASE_URL=http://localhost:5000/api
+   ```
+
+   The frontend uses this URL by default.
+6. Open the local Vite URL.
+
+The backend API contract is in [backend/API_CONTRACT.md](./backend/API_CONTRACT.md).
+Search, seat availability, passenger creation, booking confirmation,
+cancellation, and booking history use its `/api` endpoints. The payment screen
+is only a demo step; it does not collect money.
+
+## Team follow-up needed
+
+- **Backend (Gagan):** add authentication and ownership checks before exposing passenger records, booking history, or cancellation publicly. Add account endpoints if login/registration is required.
+- **Database (Pavana):** initialize from `backend/database.sql` only. Do not also run this frontend archive's old `database/schema.sql`; it defines incompatible passenger and booking tables. Add future bus schedules to the backend schema's database, otherwise searches correctly return no results.
+- **Project team:** configure a real payment provider before treating a booking as paid. The current backend confirms a booking but has no payment integration.
+
+Login and registration screens are intentionally marked unavailable until the backend supports them; passwords are not stored in browser local storage.

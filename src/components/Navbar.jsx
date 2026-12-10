@@ -16,15 +16,7 @@ function Navbar() {
         <Link to="/my-bookings">My Bookings</Link>
       </div>
 
-      <div className="nav-buttons">
-        <Link to="/login" className="login-btn">
-          Login
-        </Link>
-
-        <Link to="/register" className="register-btn">
-          Register
-        </Link>
-      </div>
+      <span className="account-notice">Account access coming soon</span>
     </nav>
   );
 }

@@ -1,7 +1,8 @@
 
 import { useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
+import { apiRequest } from "../lib/api";
 
 function Passenger() {
   const location = useLocation();
@@ -23,6 +24,8 @@ function Passenger() {
     phone: "",
     email: ""
   });
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const handleChange = (e) => {
     setForm({
@@ -31,21 +34,80 @@ function Passenger() {
     });
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setError("");
+    setSubmitting(true);
 
-    navigate("/payment", {
-      state: {
-        bus,
-        selectedSeats,
-        totalPrice,
-        from,
-        to,
-        date,
-        passenger: form
+    try {
+      let passenger;
+
+      try {
+        const response = await apiRequest("/passengers", {
+          method: "POST",
+          body: {
+            full_name: form.name,
+            email: form.email,
+            phone: form.phone,
+            age: form.age,
+            gender: form.gender
+          }
+        });
+        passenger = response.data;
+      } catch (requestError) {
+        if (requestError.status !== 409) throw requestError;
+
+        passenger = requestError.payload?.existing_passenger;
+        if (!passenger?.passenger_id) {
+          const query = new URLSearchParams({ email: form.email });
+          const response = await apiRequest(`/passengers?${query}`);
+          passenger = response.data;
+        }
       }
-    });
+
+      const passengerId = Number(passenger.passenger_id);
+      if (!Number.isInteger(passengerId) || passengerId <= 0) {
+        throw new Error("The API did not return a valid passenger ID.");
+      }
+
+      window.localStorage.setItem("busgoPassengerId", String(passengerId));
+      navigate("/payment", {
+        state: {
+          bus,
+          selectedSeats,
+          totalPrice,
+          from,
+          to,
+          date,
+          passenger: {
+            name: passenger.full_name || form.name,
+            age: passenger.age || form.age,
+            gender: passenger.gender || form.gender,
+            phone: passenger.phone || form.phone,
+            email: passenger.email || form.email
+          },
+          passengerId
+        }
+      });
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  if (!bus || selectedSeats.length === 0) {
+    return (
+      <>
+        <Navbar />
+        <section className="passenger-page">
+          <h1>Booking details are missing</h1>
+          <p>Choose a schedule and seats before entering passenger details.</p>
+          <Link to="/">Start a new search</Link>
+        </section>
+      </>
+    );
+  }
 
   return (
     <>
@@ -61,6 +123,8 @@ function Passenger() {
           <h2>Personal Information</h2>
 
           <form onSubmit={handleSubmit}>
+
+            {error && <p className="api-message error" role="alert">{error}</p>}
 
             <label>Full Name</label>
             <input
@@ -125,8 +189,8 @@ function Passenger() {
               <h2>Total: ₹{totalPrice}</h2>
             </div>
 
-            <button type="submit">
-              Continue to Payment
+            <button type="submit" disabled={submitting}>
+              {submitting ? "Saving passenger..." : "Continue to Payment"}
             </button>
 
           </form>
